@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>Stackfall</title>
+  <meta name="theme-color" content="#0d1021">
+  <meta name="description" content="A falling-block puzzle game. No ads, no timers, works offline.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <header class="hud">
+      <div class="stat"><span class="label">Score</span><span class="value" id="score">0</span></div>
+      <div class="stat"><span class="label">Level</span><span class="value" id="level">1</span></div>
+      <div class="stat"><span class="label">Lines</span><span class="value" id="lines">0</span></div>
+      <div class="stat"><span class="label">Best</span><span class="value" id="best">0</span></div>
+      <button class="icon-btn" id="pauseBtn" aria-label="Pause">
+        <svg viewBox="0 0 24 24" width="22" height="22"><rect x="6" y="5" width="4" height="14" rx="1.5" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1.5" fill="currentColor"/></svg>
+      </button>
+    </header>
+
+    <main id="play">
+      <aside class="side" id="holdPanel">
+        <div class="box"><span class="label">Hold</span><canvas id="holdCanvas"></canvas></div>
+      </aside>
+      <div id="boardWrap"><canvas id="board"></canvas></div>
+      <aside class="side" id="nextPanel">
+        <div class="box"><span class="label">Next</span><canvas id="nextCanvas"></canvas></div>
+      </aside>
+    </main>
+
+    <nav class="controls" id="controls">
+      <button data-action="ccw" aria-label="Rotate left">
+        <svg viewBox="0 0 24 24"><path d="M7 4v5h5M7.5 9A7 7 0 1 1 6 14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button data-action="hold" aria-label="Hold" class="txt">HOLD</button>
+      <button data-action="drop" aria-label="Hard drop">
+        <svg viewBox="0 0 24 24"><path d="M12 3v12M6.5 10 12 15.5 17.5 10M5 20h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button data-action="cw" aria-label="Rotate right">
+        <svg viewBox="0 0 24 24"><path d="M17 4v5h-5M16.5 9A7 7 0 1 0 18 14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button data-action="left" class="big" aria-label="Move left">
+        <svg viewBox="0 0 24 24"><path d="M15 5 8 12l7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button data-action="down" class="big" aria-label="Soft drop">
+        <svg viewBox="0 0 24 24"><path d="M5 9l7 7 7-7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button data-action="right" class="big" aria-label="Move right">
+        <svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+    </nav>
+  </div>
+
+  <div class="overlay" id="overlay">
+    <section class="panel" id="menuPanel">
+      <h1 class="title"><span>S</span><span>t</span><span>a</span><span>c</span><span>k</span><span>f</span><span>a</span><span>l</span><span>l</span></h1>
+      <p class="sub">No ads. No timers. Just blocks.</p>
+      <button class="btn primary" data-cmd="start">Play</button>
+      <div class="help">
+        <p><b>Touch:</b> swipe ← → to move, drag ↓ to soft drop, flick ↓ to hard drop, swipe ↑ to hold, tap to rotate. Tap the Hold box to hold too.</p>
+        <p><b>Keyboard:</b> ← → move, ↓ soft drop, ↑ / X rotate, Z rotate back, Space hard drop, C hold, P pause.</p>
+      </div>
+      <div class="settings"></div>
+    </section>
+
+    <section class="panel" id="pausePanel" hidden>
+      <h2>Paused</h2>
+      <button class="btn primary" data-cmd="resume">Resume</button>
+      <button class="btn" data-cmd="restart">Restart</button>
+      <div class="settings"></div>
+    </section>
+
+    <section class="panel" id="overPanel" hidden>
+      <h2>Game over</h2>
+      <p class="newbest" id="newBest" hidden>New best!</p>
+      <div class="summary">
+        <div><span class="label">Score</span><b id="finalScore">0</b></div>
+        <div><span class="label">Lines</span><b id="finalLines">0</b></div>
+        <div><span class="label">Level</span><b id="finalLevel">1</b></div>
+      </div>
+      <button class="btn primary" data-cmd="start">Play again</button>
+    </section>
+  </div>
+
+  <template id="settingsTpl">
+    <label class="toggle"><input type="checkbox" data-setting="buttons"><span>On-screen buttons</span></label>
+    <label class="toggle"><input type="checkbox" data-setting="gestures"><span>Swipe gestures</span></label>
+    <label class="toggle"><input type="checkbox" data-setting="vibrate"><span>Vibration</span></label>
+  </template>
+
+  <script src="engine.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
