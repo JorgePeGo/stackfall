@@ -1,3 +1,4 @@
+/* stackfall-build-3 */
 /* Stackfall UI: rendering, keyboard, on-screen buttons, swipe gestures. */
 (function () {
   'use strict';
@@ -46,6 +47,7 @@
   let cell = 24;     // CSS px per board cell
   let mini = 14;     // CSS px per preview cell
   let dpr = 1;
+  let updateReady = false; // a newer build is installed; reload at the title
 
   function onGameEvent(type, n) {
     if (type === 'clear') vibrate(n >= 4 ? [30, 40, 60] : 15 + n * 10);
@@ -241,6 +243,7 @@
     mode = 'menu';
     clearInputs();
     showPanel('menuPanel');
+    if (updateReady) location.reload();
   }
 
   function endGame() {
@@ -485,7 +488,15 @@
   requestAnimationFrame(frame);
 
   // ---------- Offline support ----------
+  // When a new build takes over, reload into it at a safe moment: right away on
+  // the title screen, otherwise the next time the player returns to the title.
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController) return; // first install, nothing to update
+      updateReady = true;
+      if (mode === 'menu') location.reload();
+    });
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('sw.js').catch(() => { /* offline support unavailable */ });
     });

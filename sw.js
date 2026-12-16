@@ -1,7 +1,15 @@
 /* Service worker: lets the game run offline.
- * Strategy: serve from cache immediately, refresh the cache in the background,
- * so a new version is picked up on the next launch. */
-const CACHE = 'stackfall-v1';
+ *
+ * Updates are all-or-nothing: a new build downloads every file into a fresh
+ * cache and is only used if all the text files carry the same build marker.
+ * If the host is still serving a mix of old and new files, the install fails
+ * and the browser retries on the next launch, so the app never runs a mix.
+ *
+ * BUILD must change on every release (run: python tools/bump-build.py). */
+const BUILD = 3;
+const CACHE = 'stackfall-build-' + BUILD;
+const MARKER = 'stackfall-build-' + BUILD;
+
 const ASSETS = [
   './',
   './index.html',
@@ -14,9 +22,28 @@ const ASSETS = [
   './icons/maskable-512.png',
   './icons/apple-touch-icon.png',
 ];
+// Files that must contain MARKER, proving they belong to this build.
+const VERSIONED = ['./', './index.html', './style.css', './engine.js', './game.js'];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  event.waitUntil((async () => {
+    const fetched = await Promise.all(ASSETS.map(async (url) => {
+      const res = await fetch(url, { cache: 'reload' });
+      if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+      return [url, res];
+    }));
+    for (const [url, res] of fetched) {
+      if (VERSIONED.includes(url) && !(await res.clone().text()).includes(MARKER)) {
+        throw new Error(`${url} is not build ${BUILD} yet`);
+      }
+    }
+    const cache = await caches.open(CACHE);
+    await Promise.all(fetched.map(([url, res]) => cache.put(url, res)));
+    await self.skipWaiting();
+  })().catch(async (err) => {
+    await caches.delete(CACHE);
+    throw err;
+  }));
 });
 
 self.addEventListener('activate', (event) => {
@@ -31,24 +58,14 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
 
-  event.respondWith(
-    caches.open(CACHE).then(async (cache) => {
-      const cached = await cache.match(req, { ignoreSearch: true });
-      const network = fetch(req)
-        .then((res) => {
-          if (res && res.ok) cache.put(req, res.clone());
-          return res;
-        })
-        .catch(() => null);
-
-      if (cached) {
-        event.waitUntil(network);
-        return cached;
-      }
-      const res = await network;
-      if (res) return res;
-      if (req.mode === 'navigate') return cache.match('./index.html');
-      return Response.error();
-    })
-  );
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    const cached = await cache.match(req, { ignoreSearch: true });
+    if (cached) return cached;
+    if (req.mode === 'navigate') {
+      const page = await cache.match('./');
+      if (page) return page;
+    }
+    return fetch(req);
+  })());
 });

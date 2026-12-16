@@ -29,7 +29,15 @@ Installing a PWA needs **HTTPS**, so host the folder somewhere free that serves 
 
 On the phone, open the URL in Chrome → ⋮ menu → **Add to Home screen / Install app**. After the first load it works offline.
 
-When you change the game, upload the new files. The installed app picks up the new version the next time it's opened (online) and launched again.
+## Releasing an update
+
+1. Make the change.
+2. Run `python tools/bump-build.py` (bumps the build number in `sw.js` and the markers in the other files).
+3. Commit and push.
+
+The installed app downloads the new build in the background the next time it's opened online. It only switches when **every** file is from the new build, so a half-finished GitHub Pages deploy can never leave it with mismatched files. It reloads into the new build on the title screen; if you're mid-game it waits until you go back to the title.
+
+If you skip step 2, the installed app keeps the old version.
 
 ## Controls
 

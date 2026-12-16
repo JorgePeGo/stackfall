@@ -1,3 +1,4 @@
+/* stackfall-build-3 */
 /*
  * Stackfall game engine: pure game rules, no DOM.
  * Board is COLS x ROWS; the top HIDDEN rows sit above the visible field.
