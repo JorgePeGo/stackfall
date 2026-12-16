@@ -1,5 +1,5 @@
-/* stackfall-build-3 */
-/* Stackfall UI: rendering, keyboard, on-screen buttons, swipe gestures. */
+/* stackfall-build-4 */
+/* Stackfall UI: modes, rendering, keyboard, on-screen buttons, swipe gestures, settings. */
 (function () {
   'use strict';
 
@@ -12,13 +12,12 @@
   const BOARD_BG = '#11152b';
   const NEXT_COUNT = 3;
 
-  // Input timing (ms)
-  const DAS = 160;      // delay before auto-repeat when holding left/right
-  const ARR = 45;       // auto-repeat interval
-  const SOFT_MS = 35;   // soft drop interval while held
+  const SPRINT_LINES = 40;
+  const ULTRA_MS = 3 * 60 * 1000;
 
-  const BEST_KEY = 'stackfall.best';
   const SETTINGS_KEY = 'stackfall.settings';
+  const BESTS_KEY = 'stackfall.bests';
+  const OLD_BEST_KEY = 'stackfall.best';
 
   const $ = (id) => document.getElementById(id);
   const boardCanvas = $('board');
@@ -27,6 +26,18 @@
   const bctx = boardCanvas.getContext('2d');
   const hctx = holdCanvas.getContext('2d');
   const nctx = nextCanvas.getContext('2d');
+
+  // ---------- Formatting ----------
+  const num = (n) => n.toLocaleString();
+  function fmtTime(ms) { // 1:23.45
+    const cs = Math.floor(ms / 10);
+    const m = Math.floor(cs / 6000), s = Math.floor(cs / 100) % 60, c = cs % 100;
+    return `${m}:${String(s).padStart(2, '0')}.${String(c).padStart(2, '0')}`;
+  }
+  function fmtClock(ms) { // 2:59, rounded up so it reads 0:00 only at the end
+    const t = Math.max(0, Math.ceil(ms / 1000));
+    return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+  }
 
   // ---------- Storage ----------
   function load(key, fallback) {
@@ -38,27 +49,103 @@
   }
 
   const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-  const settings = Object.assign({ buttons: coarse, gestures: true, vibrate: true }, load(SETTINGS_KEY, {}));
-  let best = Number(load(BEST_KEY, 0)) || 0;
+  const DEFAULTS = {
+    buttons: coarse, gestures: true, vibrate: true, ghost: true,
+    startLevel: 1,
+    das: 160,  // ms held before a sideways move starts repeating
+    arr: 45,   // ms per repeated sideways step (0 = instant)
+    sdf: 35,   // ms per row while soft dropping (0 = instant)
+    lastMode: 'marathon',
+  };
+  const settings = Object.assign({}, DEFAULTS, load(SETTINGS_KEY, {}));
+
+  // Best per mode: highest score for Marathon/Ultra, fastest time (ms) for Sprint.
+  const bests = Object.assign({ marathon: 0, sprint: 0, ultra: 0 }, load(BESTS_KEY, {}));
+  const oldBest = Number(load(OLD_BEST_KEY, 0)) || 0;
+  if (oldBest > bests.marathon) { bests.marathon = oldBest; save(BESTS_KEY, bests); }
+
+  // ---------- Modes ----------
+  const MODES = {
+    marathon: {
+      title: 'Marathon',
+      options: () => ({ startLevel: settings.startLevel }),
+      hud: (g) => [
+        ['Score', num(g.score)], ['Level', g.level], ['Lines', g.lines],
+        ['Best', num(Math.max(bests.marathon, g.score))],
+      ],
+      bestText: () => (bests.marathon ? 'Best ' + num(bests.marathon) : ''),
+    },
+    sprint: {
+      title: 'Sprint',
+      options: () => ({ goalLines: SPRINT_LINES }),
+      hud: (g) => [
+        ['Time', fmtTime(g.time)], ['Left', Math.max(0, SPRINT_LINES - g.lines)], ['Level', g.level],
+        ['Best', bests.sprint ? fmtTime(bests.sprint) : '—'],
+      ],
+      bestText: () => (bests.sprint ? 'Best ' + fmtTime(bests.sprint) : ''),
+    },
+    ultra: {
+      title: 'Ultra',
+      options: () => ({ timeLimit: ULTRA_MS }),
+      hud: (g) => [
+        ['Score', num(g.score)], ['Time', fmtClock(ULTRA_MS - g.time)], ['Lines', g.lines],
+        ['Best', num(Math.max(bests.ultra, g.score))],
+      ],
+      bestText: () => (bests.ultra ? 'Best ' + num(bests.ultra) : ''),
+    },
+  };
 
   // ---------- State ----------
   let game = null;
+  let modeKey = MODES[settings.lastMode] ? settings.lastMode : 'marathon';
   let mode = 'menu'; // menu | playing | paused | over
   let cell = 24;     // CSS px per board cell
   let mini = 14;     // CSS px per preview cell
   let dpr = 1;
   let updateReady = false; // a newer build is installed; reload at the title
+  let settingsReturn = 'menuPanel';
 
-  function onGameEvent(type, n) {
-    if (type === 'clear') vibrate(n >= 4 ? [30, 40, 60] : 15 + n * 10);
+  function onGameEvent(type, data) {
+    if (type === 'action') onAction(data);
+    else if (type === 'clear') vibrate(data >= 4 ? [30, 40, 60] : 15 + data * 10);
     else if (type === 'hardDrop') vibrate(8);
-    else if (type === 'gameOver') endGame();
+    else if (type === 'gameOver') endGame(data);
   }
 
   function vibrate(pattern) {
     if (settings.vibrate && navigator.vibrate) {
       try { navigator.vibrate(pattern); } catch { /* ignore */ }
     }
+  }
+
+  // ---------- Bonus messages ----------
+  const LINE_NAMES = ['', 'Single', 'Double', 'Triple', 'Quad'];
+  const toast = $('toast');
+
+  function onAction(a) {
+    const rows = [];
+    if (a.b2b) rows.push(['Back-to-Back', '']);
+    if (a.tspin) {
+      const name = (a.tspin === 'mini' ? 'Mini ' : '') + 'T-Spin' + (a.lines ? ' ' + LINE_NAMES[a.lines] : '');
+      rows.push([name, 'big']);
+    } else if (a.lines === 4) {
+      rows.push(['Quad', 'big']);
+    }
+    if (a.combo > 0) rows.push(['Combo ×' + a.combo, '']);
+    if (a.perfect) rows.push(['Perfect Clear', 'big']);
+    if (!rows.length) return; // plain singles/doubles/triples need no message
+    if (a.points > 0) rows.push(['+' + num(a.points), 'pts']);
+
+    toast.replaceChildren(...rows.map(([text, cls]) => {
+      const d = document.createElement('div');
+      d.textContent = text;
+      if (cls) d.className = cls;
+      return d;
+    }));
+    toast.classList.remove('show');
+    void toast.offsetWidth; // restart the animation
+    toast.classList.add('show');
+    if (a.tspin || a.perfect) vibrate([20, 30, 20]);
   }
 
   // ---------- Layout ----------
@@ -155,10 +242,12 @@
 
     if (game.piece && !game.over) {
       const color = COLORS[game.piece.type];
-      const ghost = game.ghost();
-      if (ghost.y !== game.piece.y) {
-        for (const [x, y] of game.cells(ghost)) {
-          if (y >= HIDDEN) drawGhost(ctx, x * cell, (y - HIDDEN) * cell, cell, color);
+      if (settings.ghost) {
+        const ghost = game.ghost();
+        if (ghost.y !== game.piece.y) {
+          for (const [x, y] of game.cells(ghost)) {
+            if (y >= HIDDEN) drawGhost(ctx, x * cell, (y - HIDDEN) * cell, cell, color);
+          }
         }
       }
       for (const [x, y] of game.cells()) {
@@ -193,14 +282,15 @@
     }
   }
 
-  const hud = { score: $('score'), level: $('level'), lines: $('lines'), best: $('best') };
+  const hudEls = [0, 1, 2, 3].map((i) => [$('l' + i), $('v' + i)]);
+  const EMPTY_GAME = { score: 0, level: 1, lines: 0, time: 0 };
   function setText(el, v) { const s = String(v); if (el.textContent !== s) el.textContent = s; }
   function drawHud() {
-    const score = game ? game.score : 0;
-    setText(hud.score, score.toLocaleString());
-    setText(hud.level, game ? game.level : 1);
-    setText(hud.lines, game ? game.lines : 0);
-    setText(hud.best, Math.max(best, score).toLocaleString());
+    const values = MODES[modeKey].hud(game || EMPTY_GAME);
+    values.forEach(([label, value], i) => {
+      setText(hudEls[i][0], label);
+      setText(hudEls[i][1], value);
+    });
   }
 
   function render() {
@@ -210,14 +300,30 @@
   }
 
   // ---------- Game flow ----------
+  const PANELS = ['menuPanel', 'pausePanel', 'overPanel', 'settingsPanel'];
   function showPanel(id) {
     $('overlay').hidden = !id;
-    for (const p of ['menuPanel', 'pausePanel', 'overPanel']) $(p).hidden = p !== id;
+    for (const p of PANELS) $(p).hidden = p !== id;
+  }
+  function visiblePanel() { return PANELS.find((p) => !$(p).hidden) || null; }
+
+  function refreshModeBests() {
+    document.querySelectorAll('[data-best]').forEach((el) => {
+      el.textContent = MODES[el.dataset.best].bestText();
+    });
   }
 
-  function startGame() {
-    game = new Game({ onEvent: onGameEvent });
+  function showTitle() {
+    refreshModeBests();
+    showPanel('menuPanel');
+  }
+
+  function startGame(key = modeKey) {
+    modeKey = key;
+    if (settings.lastMode !== key) { settings.lastMode = key; save(SETTINGS_KEY, settings); }
+    game = new Game(Object.assign({ onEvent: onGameEvent }, MODES[key].options()));
     clearInputs();
+    toast.classList.remove('show');
     mode = 'playing';
     showPanel(null);
   }
@@ -236,25 +342,57 @@
     showPanel(null);
   }
 
-  // Leave the current game (keeping its score if it beat the best) and show the title.
+  // Leave the current game and show the title. A Marathon score still counts
+  // as a best; an unfinished Sprint or Ultra doesn't.
   function toTitle() {
-    if (game && game.score > best) { best = game.score; save(BEST_KEY, best); }
+    if (game && modeKey === 'marathon' && game.score > bests.marathon) {
+      bests.marathon = game.score;
+      save(BESTS_KEY, bests);
+    }
     game = null;
     mode = 'menu';
     clearInputs();
-    showPanel('menuPanel');
+    showTitle();
     if (updateReady) location.reload();
   }
 
-  function endGame() {
+  function summaryItem(label, value) {
+    const d = document.createElement('div');
+    const l = document.createElement('span');
+    const b = document.createElement('b');
+    l.className = 'label';
+    l.textContent = label;
+    b.textContent = value;
+    d.append(l, b);
+    return d;
+  }
+
+  function endGame(result) {
     mode = 'over';
     clearInputs();
-    const isBest = game.score > best;
-    if (isBest) { best = game.score; save(BEST_KEY, best); }
-    $('finalScore').textContent = game.score.toLocaleString();
-    $('finalLines').textContent = game.lines;
-    $('finalLevel').textContent = game.level;
+    const g = game;
+    let title = 'Game over';
+    let isBest = false;
+    let items;
+
+    if (modeKey === 'sprint') {
+      if (result === 'complete') {
+        title = 'Sprint complete!';
+        isBest = !bests.sprint || g.time < bests.sprint;
+        if (isBest) bests.sprint = g.time;
+      }
+      items = [['Time', fmtTime(g.time)], ['Lines', `${Math.min(g.lines, SPRINT_LINES)}/${SPRINT_LINES}`], ['Score', num(g.score)]];
+    } else {
+      if (modeKey === 'ultra' && result === 'timeup') title = "Time's up!";
+      isBest = g.score > bests[modeKey];
+      if (isBest) bests[modeKey] = g.score;
+      items = [['Score', num(g.score)], ['Lines', g.lines], ['Level', g.level]];
+    }
+    if (isBest) save(BESTS_KEY, bests);
+
+    $('overTitle').textContent = title;
     $('newBest').hidden = !isBest;
+    $('summary').replaceChildren(...items.map(([l, v]) => summaryItem(l, v)));
     setTimeout(() => { if (mode === 'over') showPanel('overPanel'); }, 500);
   }
 
@@ -280,7 +418,10 @@
         game.move(d);
         break;
       }
-      case 'down': downHeld = true; softTimer = 0; game.softDrop(); break;
+      case 'down':
+        downHeld = true; softTimer = 0;
+        if (settings.sdf === 0) { while (game.softDrop()); } else game.softDrop();
+        break;
       case 'cw': game.rotate(1); break;
       case 'ccw': game.rotate(-1); break;
       case 'drop': game.hardDrop(); break;
@@ -302,19 +443,27 @@
   function handleRepeat(dt) {
     if (hDir) {
       dasTimer += dt;
-      if (dasTimer >= DAS) {
-        arrTimer += dt;
-        while (arrTimer >= ARR) {
-          arrTimer -= ARR;
-          if (!game.move(hDir)) { arrTimer = 0; break; }
+      if (dasTimer >= settings.das) {
+        if (settings.arr === 0) {
+          while (game.move(hDir));
+        } else {
+          arrTimer += dt;
+          while (arrTimer >= settings.arr) {
+            arrTimer -= settings.arr;
+            if (!game.move(hDir)) { arrTimer = 0; break; }
+          }
         }
       }
     }
     if (downHeld) {
-      softTimer += dt;
-      while (softTimer >= SOFT_MS) {
-        softTimer -= SOFT_MS;
-        if (!game.softDrop()) { softTimer = 0; break; }
+      if (settings.sdf === 0) {
+        while (game.softDrop());
+      } else {
+        softTimer += dt;
+        while (softTimer >= settings.sdf) {
+          softTimer -= settings.sdf;
+          if (!game.softDrop()) { softTimer = 0; break; }
+        }
       }
     }
   }
@@ -327,12 +476,19 @@
   };
 
   window.addEventListener('keydown', (e) => {
+    if (e.target.closest && e.target.closest('input')) return;
     if (e.code === 'KeyP' || e.code === 'Escape') {
       e.preventDefault();
-      if (mode === 'playing') pause(); else if (mode === 'paused') resume();
+      if (visiblePanel() === 'settingsPanel') closeSettings();
+      else if (mode === 'playing') pause();
+      else if (mode === 'paused') resume();
       return;
     }
-    if (e.code === 'Enter' && (mode === 'menu' || mode === 'over')) { e.preventDefault(); startGame(); return; }
+    if (e.code === 'Enter' && (mode === 'menu' || mode === 'over') && visiblePanel() !== 'settingsPanel') {
+      e.preventDefault();
+      startGame();
+      return;
+    }
     const action = KEYMAP[e.code];
     if (!action) return;
     e.preventDefault();
@@ -432,35 +588,69 @@
   play.addEventListener('pointercancel', (e) => endGesture(e, true));
   play.addEventListener('contextmenu', (e) => e.preventDefault());
 
-  // ---------- Overlay buttons & settings ----------
-  document.querySelectorAll('[data-cmd]').forEach((b) => {
-    b.addEventListener('click', () => {
-      const cmd = b.dataset.cmd;
-      if (cmd === 'start' || cmd === 'restart') startGame();
-      else if (cmd === 'resume') resume();
-      else if (cmd === 'menu') toTitle();
-    });
-  });
-  $('pauseBtn').addEventListener('click', () => {
-    if (mode === 'playing') pause(); else if (mode === 'paused') resume();
-  });
-
-  const tpl = $('settingsTpl');
-  document.querySelectorAll('.settings').forEach((box) => box.appendChild(tpl.content.cloneNode(true)));
+  // ---------- Settings ----------
+  const SETTING_TEXT = {
+    startLevel: (v) => String(v),
+    das: (v) => v + ' ms',
+    arr: (v) => (v === 0 ? 'Instant' : v + ' ms'),
+    sdf: (v) => (v === 0 ? 'Instant' : v + ' ms'),
+  };
 
   function applySettings() {
     document.body.classList.toggle('no-buttons', !settings.buttons);
     document.querySelectorAll('[data-setting]').forEach((input) => {
-      input.checked = !!settings[input.dataset.setting];
+      const key = input.dataset.setting;
+      if (input.type === 'checkbox') input.checked = !!settings[key];
+      else input.value = settings[key];
+    });
+    document.querySelectorAll('[data-out]').forEach((out) => {
+      const key = out.dataset.out;
+      out.textContent = SETTING_TEXT[key](settings[key]);
     });
     resize();
   }
+
   document.querySelectorAll('[data-setting]').forEach((input) => {
-    input.addEventListener('change', () => {
-      settings[input.dataset.setting] = input.checked;
+    const key = input.dataset.setting;
+    input.addEventListener(input.type === 'range' ? 'input' : 'change', () => {
+      settings[key] = input.type === 'checkbox' ? input.checked : Number(input.value);
       save(SETTINGS_KEY, settings);
       applySettings();
     });
+  });
+
+  function openSettings() {
+    settingsReturn = visiblePanel() || 'menuPanel';
+    showPanel('settingsPanel');
+  }
+  function closeSettings() {
+    if (settingsReturn === 'menuPanel') showTitle(); else showPanel(settingsReturn);
+  }
+
+  // ---------- Overlay buttons ----------
+  document.querySelectorAll('[data-mode]').forEach((b) => {
+    b.addEventListener('click', () => startGame(b.dataset.mode));
+  });
+  document.querySelectorAll('[data-cmd]').forEach((b) => {
+    b.addEventListener('click', () => {
+      switch (b.dataset.cmd) {
+        case 'restart': startGame(); break;
+        case 'resume': resume(); break;
+        case 'menu': toTitle(); break;
+        case 'settings': openSettings(); break;
+        case 'back': closeSettings(); break;
+        case 'resetSettings': {
+          const keep = settings.lastMode;
+          Object.assign(settings, DEFAULTS, { lastMode: keep });
+          save(SETTINGS_KEY, settings);
+          applySettings();
+          break;
+        }
+      }
+    });
+  });
+  $('pauseBtn').addEventListener('click', () => {
+    if (mode === 'playing') pause(); else if (mode === 'paused') resume();
   });
 
   // Pause automatically when the app goes to the background.
@@ -484,7 +674,7 @@
   if (window.ResizeObserver) new ResizeObserver(resize).observe($('boardWrap'));
 
   applySettings();
-  showPanel('menuPanel');
+  showTitle();
   requestAnimationFrame(frame);
 
   // ---------- Offline support ----------

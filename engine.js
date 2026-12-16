@@ -1,7 +1,13 @@
-/* stackfall-build-3 */
+/* stackfall-build-4 */
 /*
  * Stackfall game engine: pure game rules, no DOM.
  * Board is COLS x ROWS; the top HIDDEN rows sit above the visible field.
+ *
+ * Options: rng, onEvent(type, data), startLevel,
+ *          goalLines (Sprint: finish when reached), timeLimit (Ultra: ms).
+ * Events:  rotate, hold, lock, hardDrop(n), clear(n), levelUp(level),
+ *          action({lines, tspin, b2b, combo, perfect, points}),
+ *          gameOver(result)  where result is 'topout' | 'complete' | 'timeup'.
  */
 (function (root) {
   'use strict';
@@ -14,8 +20,16 @@
   const MAX_LOCK_RESETS = 15;  // moves/rotations that may restart the lock timer
   const CLEAR_DELAY = 220;     // ms the line-clear flash lasts
   const LINES_PER_LEVEL = 10;
-  const LINE_SCORES = [0, 100, 300, 500, 800];
   const QUEUE_SIZE = 5;
+
+  // Points per lines cleared (multiplied by level).
+  const LINE_SCORES = [0, 100, 300, 500, 800];
+  const TSPIN_SCORES = [400, 800, 1200, 1600];
+  const MINI_TSPIN_SCORES = [100, 200, 400, 400];
+  const PERFECT_SCORES = [0, 800, 1200, 1800, 2000];
+  const PERFECT_B2B_QUAD = 3200;
+  const COMBO_SCORE = 50;
+  const B2B_MULTIPLIER = 1.5;
 
   const TYPES = ['I', 'J', 'L', 'O', 'S', 'T', 'Z'];
 
@@ -64,6 +78,11 @@
     '0>3': [[0, 0], [-1, 0], [2, 0], [-1, 2], [2, -1]],
   };
 
+  // T-spin corners around the T's center: top-left, top-right, bottom-right, bottom-left.
+  const T_CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+  // The two corners on the side the T points to, per rotation.
+  const T_FRONT = [[0, 1], [1, 2], [2, 3], [3, 0]];
+
   function shuffle(arr, rng) {
     for (let i = arr.length - 1; i > 0; i--) {
       const j = Math.floor(rng() * (i + 1));
@@ -83,6 +102,8 @@
       this.rng = opts.rng || Math.random;
       this.onEvent = opts.onEvent || (() => {});
       this.startLevel = opts.startLevel || 1;
+      this.goalLines = opts.goalLines || 0;
+      this.timeLimit = opts.timeLimit || 0;
       this.reset();
     }
 
@@ -96,8 +117,14 @@
       this.score = 0;
       this.lines = 0;
       this.level = this.startLevel;
+      this.time = 0;
       this.over = false;
+      this.result = null;
       this.clearing = null;
+      this.combo = -1;
+      this.b2b = false;
+      this.lastRotate = false;
+      this.lastKick = 0;
       this.fallAcc = 0;
       this.lockTimer = 0;
       this.lockResets = 0;
@@ -125,10 +152,13 @@
       return SHAPES[p.type][p.rot].map(([x, y]) => [p.x + x, p.y + y]);
     }
 
+    filled(x, y) {
+      return x < 0 || x >= COLS || y >= ROWS || (y >= 0 && !!this.board[y][x]);
+    }
+
     collides(p) {
       for (const [x, y] of this.cells(p)) {
-        if (x < 0 || x >= COLS || y >= ROWS) return true;
-        if (y >= 0 && this.board[y][x]) return true;
+        if (this.filled(x, y)) return true;
       }
       return false;
     }
@@ -138,7 +168,8 @@
     spawn(type) {
       const p = { type, rot: 0, x: type === 'O' ? 4 : 3, y: 0 };
       this.piece = p;
-      if (this.collides(p)) { this.gameOver(); return false; }
+      this.lastRotate = false;
+      if (this.collides(p)) { this.finish('topout'); return false; }
       if (!this.collides({ ...p, y: p.y + 1 })) p.y++;
       this.fallAcc = 0;
       this.lockTimer = 0;
@@ -170,6 +201,7 @@
       const np = { ...this.piece, x: this.piece.x + dx };
       if (this.collides(np)) return false;
       this.piece = np;
+      this.lastRotate = false;
       this.afterShift();
       return true;
     }
@@ -179,11 +211,14 @@
       const p = this.piece;
       if (p.type === 'O') return true;
       const to = (p.rot + dir + 4) % 4;
-      const table = p.type === 'I' ? KICKS_I : KICKS;
-      for (const [kx, ky] of table[p.rot + '>' + to]) {
+      const kicks = (p.type === 'I' ? KICKS_I : KICKS)[p.rot + '>' + to];
+      for (let i = 0; i < kicks.length; i++) {
+        const [kx, ky] = kicks[i];
         const np = { ...p, rot: to, x: p.x + kx, y: p.y - ky };
         if (!this.collides(np)) {
           this.piece = np;
+          this.lastRotate = true;
+          this.lastKick = i;
           this.afterShift();
           this.emit('rotate');
           return true;
@@ -199,6 +234,7 @@
       this.piece = np;
       this.score += 1;
       this.fallAcc = 0;
+      this.lastRotate = false;
       this.trackLowest();
       return true;
     }
@@ -210,6 +246,7 @@
         this.piece = { ...this.piece, y: this.piece.y + 1 };
         n++;
       }
+      if (n > 0) this.lastRotate = false;
       this.score += 2 * n;
       this.emit('hardDrop', n);
       this.lock();
@@ -235,8 +272,29 @@
 
     gravityMs() { return gravityMs(this.level); }
 
+    // 'full', 'mini' or null for the current piece, checked before it locks.
+    // Three of the four corners around the T must be filled, and the last
+    // action must have been a rotation. Both front corners filled, or the
+    // last-resort kick, make it a full T-spin; otherwise it is a mini.
+    tSpinType() {
+      const p = this.piece;
+      if (p.type !== 'T' || !this.lastRotate) return null;
+      const cx = p.x + 1, cy = p.y + 1;
+      const corners = T_CORNERS.map(([dx, dy]) => this.filled(cx + dx, cy + dy));
+      if (corners.filter(Boolean).length < 3) return null;
+      const [a, b] = T_FRONT[p.rot];
+      if ((corners[a] && corners[b]) || this.lastKick === 4) return 'full';
+      return 'mini';
+    }
+
     update(dt) {
       if (this.over) return;
+      this.time += dt;
+      if (this.timeLimit && this.time >= this.timeLimit) {
+        this.time = this.timeLimit;
+        this.finish('timeup');
+        return;
+      }
       if (this.clearing) {
         this.clearing.t += dt;
         if (this.clearing.t >= CLEAR_DELAY) this.finishClear();
@@ -259,11 +317,13 @@
         const np = { ...this.piece, y: this.piece.y + 1 };
         if (this.collides(np)) { this.fallAcc = 0; break; }
         this.piece = np;
+        this.lastRotate = false;
         this.trackLowest();
       }
     }
 
     lock() {
+      const tspin = this.tSpinType();
       let allHidden = true;
       for (const [x, y] of this.cells()) {
         if (y >= 0) this.board[y][x] = this.piece.type;
@@ -271,32 +331,76 @@
       }
       this.piece = null;
       this.emit('lock');
-      if (allHidden) { this.gameOver(); return; }
+      if (allHidden) { this.finish('topout'); return; }
 
       const full = [];
       for (let y = 0; y < ROWS; y++) {
         if (this.board[y].every(Boolean)) full.push(y);
       }
-      if (full.length) {
-        const n = full.length;
-        this.score += LINE_SCORES[n] * this.level;
-        this.lines += n;
-        const newLevel = this.startLevel + Math.floor(this.lines / LINES_PER_LEVEL);
-        if (newLevel > this.level) {
-          this.level = newLevel;
-          this.emit('levelUp', newLevel);
-        }
-        this.clearing = { rows: full, t: 0 };
-        this.emit('clear', n);
+      const n = full.length;
+      this.scoreLock(n, tspin, full);
+
+      if (!n) { this.spawnNext(); return; }
+
+      this.lines += n;
+      const newLevel = this.startLevel + Math.floor(this.lines / LINES_PER_LEVEL);
+      if (newLevel > this.level) {
+        this.level = newLevel;
+        this.emit('levelUp', newLevel);
+      }
+      this.emit('clear', n);
+
+      if (this.goalLines && this.lines >= this.goalLines) {
+        this.removeRows(full);
+        this.finish('complete');
+        return;
+      }
+      this.clearing = { rows: full, t: 0 };
+    }
+
+    scoreLock(n, tspin, full) {
+      const lvl = this.level;
+      let base;
+      if (tspin === 'full') base = TSPIN_SCORES[n];
+      else if (tspin === 'mini') base = MINI_TSPIN_SCORES[n];
+      else base = LINE_SCORES[n];
+
+      // Back-to-back: consecutive "difficult" clears (quads and T-spins with
+      // lines). Other line clears break the chain; non-clearing locks don't.
+      let b2b = false;
+      if (n > 0) {
+        const difficult = n === 4 || !!tspin;
+        b2b = difficult && this.b2b;
+        this.b2b = difficult;
+      }
+      let points = (b2b ? Math.floor(base * B2B_MULTIPLIER) : base) * lvl;
+
+      if (n > 0) {
+        this.combo++;
+        if (this.combo > 0) points += COMBO_SCORE * this.combo * lvl;
       } else {
-        this.spawnNext();
+        this.combo = -1;
+      }
+
+      let perfect = false;
+      if (n > 0) {
+        perfect = this.board.every((row, y) => full.includes(y) || row.every((c) => !c));
+        if (perfect) points += (n === 4 && b2b ? PERFECT_B2B_QUAD : PERFECT_SCORES[n]) * lvl;
+      }
+
+      this.score += points;
+      if (n > 0 || tspin) {
+        this.emit('action', { lines: n, tspin, b2b, combo: Math.max(0, this.combo), perfect, points });
       }
     }
 
-    finishClear() {
-      const rows = this.clearing.rows;
+    removeRows(rows) {
       this.board = this.board.filter((_, y) => !rows.includes(y));
       while (this.board.length < ROWS) this.board.unshift(Array(COLS).fill(null));
+    }
+
+    finishClear() {
+      this.removeRows(this.clearing.rows);
       this.clearing = null;
       this.spawnNext();
     }
@@ -306,10 +410,11 @@
       this.spawn(this.takeNext());
     }
 
-    gameOver() {
+    finish(result) {
       if (this.over) return;
       this.over = true;
-      this.emit('gameOver');
+      this.result = result;
+      this.emit('gameOver', result);
     }
   }
 

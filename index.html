@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Stackfall</title>
   <meta name="theme-color" content="#0d1021">
-  <meta name="build" content="stackfall-build-3">
+  <meta name="build" content="stackfall-build-4">
   <meta name="description" content="A falling-block puzzle game. No ads, no timers, works offline.">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" href="icons/icon-192.png">
@@ -17,10 +17,10 @@
 <body>
   <div id="app">
     <header class="hud">
-      <div class="stat"><span class="label">Score</span><span class="value" id="score">0</span></div>
-      <div class="stat"><span class="label">Level</span><span class="value" id="level">1</span></div>
-      <div class="stat"><span class="label">Lines</span><span class="value" id="lines">0</span></div>
-      <div class="stat"><span class="label">Best</span><span class="value" id="best">0</span></div>
+      <div class="stat"><span class="label" id="l0">Score</span><span class="value" id="v0">0</span></div>
+      <div class="stat"><span class="label" id="l1">Level</span><span class="value" id="v1">1</span></div>
+      <div class="stat"><span class="label" id="l2">Lines</span><span class="value" id="v2">0</span></div>
+      <div class="stat"><span class="label" id="l3">Best</span><span class="value" id="v3">0</span></div>
       <button class="icon-btn" id="pauseBtn" aria-label="Pause">
         <svg viewBox="0 0 24 24" width="22" height="22"><rect x="6" y="5" width="4" height="14" rx="1.5" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1.5" fill="currentColor"/></svg>
       </button>
@@ -30,7 +30,10 @@
       <aside class="side" id="holdPanel">
         <div class="box"><span class="label">Hold</span><canvas id="holdCanvas"></canvas></div>
       </aside>
-      <div id="boardWrap"><canvas id="board"></canvas></div>
+      <div id="boardWrap">
+        <canvas id="board"></canvas>
+        <div id="toast" class="toast" aria-live="polite"></div>
+      </div>
       <aside class="side" id="nextPanel">
         <div class="box"><span class="label">Next</span><canvas id="nextCanvas"></canvas></div>
       </aside>
@@ -63,40 +66,79 @@
     <section class="panel" id="menuPanel">
       <h1 class="title"><span>S</span><span>t</span><span>a</span><span>c</span><span>k</span><span>f</span><span>a</span><span>l</span><span>l</span></h1>
       <p class="sub">No ads. No timers. Just blocks.</p>
-      <button class="btn primary" data-cmd="start">Play</button>
-      <div class="help">
+      <div class="modes">
+        <button class="mode" data-mode="marathon">
+          <span class="mode-name">Marathon</span>
+          <span class="mode-desc">Endless. Speeds up every 10 lines.</span>
+          <span class="mode-best" data-best="marathon"></span>
+        </button>
+        <button class="mode" data-mode="sprint">
+          <span class="mode-name">Sprint</span>
+          <span class="mode-desc">Clear 40 lines as fast as you can.</span>
+          <span class="mode-best" data-best="sprint"></span>
+        </button>
+        <button class="mode" data-mode="ultra">
+          <span class="mode-name">Ultra</span>
+          <span class="mode-desc">Highest score in 3 minutes.</span>
+          <span class="mode-best" data-best="ultra"></span>
+        </button>
+      </div>
+      <button class="btn" data-cmd="settings">Settings</button>
+      <details class="help">
+        <summary>How to play</summary>
         <p><b>Touch:</b> swipe ← → to move, drag ↓ to soft drop, flick ↓ to hard drop, swipe ↑ to hold, tap to rotate. Tap the Hold box to hold too.</p>
         <p><b>Keyboard:</b> ← → move, ↓ soft drop, ↑ / X rotate, Z rotate back, Space hard drop, C hold, P pause.</p>
-      </div>
-      <div class="settings"></div>
+        <p><b>Scoring:</b> clearing more lines at once scores more. Bonus points for T-spins (twisting the T piece into a tight slot), back-to-back quads or T-spins (×1.5), combos (clearing with several pieces in a row) and perfect clears (emptying the board).</p>
+      </details>
     </section>
 
     <section class="panel" id="pausePanel" hidden>
       <h2>Paused</h2>
       <button class="btn primary" data-cmd="resume">Resume</button>
       <button class="btn" data-cmd="restart">Restart</button>
+      <button class="btn" data-cmd="settings">Settings</button>
       <button class="btn" data-cmd="menu">Title screen</button>
-      <div class="settings"></div>
     </section>
 
     <section class="panel" id="overPanel" hidden>
-      <h2>Game over</h2>
+      <h2 id="overTitle">Game over</h2>
       <p class="newbest" id="newBest" hidden>New best!</p>
-      <div class="summary">
-        <div><span class="label">Score</span><b id="finalScore">0</b></div>
-        <div><span class="label">Lines</span><b id="finalLines">0</b></div>
-        <div><span class="label">Level</span><b id="finalLevel">1</b></div>
-      </div>
-      <button class="btn primary" data-cmd="start">Play again</button>
+      <div class="summary" id="summary"></div>
+      <button class="btn primary" data-cmd="restart">Play again</button>
       <button class="btn" data-cmd="menu">Title screen</button>
     </section>
-  </div>
 
-  <template id="settingsTpl">
-    <label class="toggle"><input type="checkbox" data-setting="buttons"><span>On-screen buttons</span></label>
-    <label class="toggle"><input type="checkbox" data-setting="gestures"><span>Swipe gestures</span></label>
-    <label class="toggle"><input type="checkbox" data-setting="vibrate"><span>Vibration</span></label>
-  </template>
+    <section class="panel" id="settingsPanel" hidden>
+      <h2>Settings</h2>
+      <div class="settings">
+        <h3>Gameplay</h3>
+        <label class="range">
+          <span>Starting level <small>(Marathon)</small></span><output data-out="startLevel"></output>
+          <input type="range" data-setting="startLevel" min="1" max="15" step="1">
+        </label>
+        <label class="toggle"><span>Ghost piece</span><input type="checkbox" data-setting="ghost"></label>
+
+        <h3>Controls</h3>
+        <label class="toggle"><span>On-screen buttons</span><input type="checkbox" data-setting="buttons"></label>
+        <label class="toggle"><span>Swipe gestures</span><input type="checkbox" data-setting="gestures"></label>
+        <label class="toggle"><span>Vibration</span><input type="checkbox" data-setting="vibrate"></label>
+        <label class="range">
+          <span>Slide delay <small>(hold before sliding)</small></span><output data-out="das"></output>
+          <input type="range" data-setting="das" min="50" max="300" step="10">
+        </label>
+        <label class="range">
+          <span>Slide speed <small>(time per step)</small></span><output data-out="arr"></output>
+          <input type="range" data-setting="arr" min="0" max="100" step="5">
+        </label>
+        <label class="range">
+          <span>Soft drop speed <small>(time per row)</small></span><output data-out="sdf"></output>
+          <input type="range" data-setting="sdf" min="0" max="100" step="5">
+        </label>
+      </div>
+      <button class="btn" data-cmd="resetSettings">Reset to defaults</button>
+      <button class="btn primary" data-cmd="back">Done</button>
+    </section>
+  </div>
 
   <script src="engine.js"></script>
   <script src="game.js"></script>

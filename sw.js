@@ -6,7 +6,7 @@
  * and the browser retries on the next launch, so the app never runs a mix.
  *
  * BUILD must change on every release (run: python tools/bump-build.py). */
-const BUILD = 3;
+const BUILD = 4;
 const CACHE = 'stackfall-build-' + BUILD;
 const MARKER = 'stackfall-build-' + BUILD;
 

@@ -39,6 +39,18 @@ The installed app downloads the new build in the background the next time it's o
 
 If you skip step 2, the installed app keeps the old version.
 
+## Modes
+
+- **Marathon:** endless; speeds up every 10 lines. Starting level is a setting.
+- **Sprint:** clear 40 lines as fast as you can. Best = fastest time.
+- **Ultra:** highest score in 3 minutes.
+
+Scoring follows the usual rules: 100/300/500/800 per 1–4 lines, T-spins (full and mini), back-to-back ×1.5 for consecutive quads/T-spins, combos (+50 × combo), and perfect-clear bonuses, all multiplied by the level.
+
+## Settings
+
+Starting level, ghost piece, on-screen buttons, swipe gestures, vibration, slide delay (DAS), slide speed (ARR, 0 = instant) and soft-drop speed (0 = instant). Open from the title screen or the pause menu.
+
 ## Controls
 
 **Touch:** swipe ← → move · drag ↓ soft drop · flick ↓ hard drop · swipe ↑ hold · tap rotate · tap the Hold box to hold.
