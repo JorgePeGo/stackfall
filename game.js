@@ -234,6 +234,15 @@
     showPanel(null);
   }
 
+  // Leave the current game (keeping its score if it beat the best) and show the title.
+  function toTitle() {
+    if (game && game.score > best) { best = game.score; save(BEST_KEY, best); }
+    game = null;
+    mode = 'menu';
+    clearInputs();
+    showPanel('menuPanel');
+  }
+
   function endGame() {
     mode = 'over';
     clearInputs();
@@ -426,6 +435,7 @@
       const cmd = b.dataset.cmd;
       if (cmd === 'start' || cmd === 'restart') startGame();
       else if (cmd === 'resume') resume();
+      else if (cmd === 'menu') toTitle();
     });
   });
   $('pauseBtn').addEventListener('click', () => {
